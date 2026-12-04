@@ -53,6 +53,21 @@
 	} while (0)
 #endif
 
+#if defined(CONFIG_X86_64) && defined(CONFIG_X86_KERNEL_IBT)
+#include <asm/ibt.h>
+static int
+get_kernel_ibt_adjustment(void) {
+	if (cpu_feature_enabled(X86_FEATURE_IBT))
+		return ENDBR_INSN_SIZE;
+	return 0;
+}
+#else
+static int
+get_kernel_ibt_adjustment(void) {
+	return 0;
+}
+#endif
+
 struct xpmem_partition *xpmem_my_part = NULL;  /* pointer to this partition */
 static void xpmem_destroy_tg(struct xpmem_thread_group *tg);
 
@@ -441,13 +456,14 @@ xpmem_init(void)
 	}
 	kallsyms_lookup_name = (kallsyms_lookup_name_t)kp.addr;
 	unregister_kprobe(&kp);
+	kallsyms_lookup_name -= get_kernel_ibt_adjustment();
 #endif
 
-        p_huge_pte_offset = (void *)kallsyms_lookup_name("huge_pte_offset");
-        if (p_huge_pte_offset == NULL) {
-                printk ("unable to find huge_pte_offset\n");
-                return -ENOENT;
-        }
+	p_huge_pte_offset = (void *)kallsyms_lookup_name("huge_pte_offset");
+	if (p_huge_pte_offset == NULL) {
+		printk ("unable to find huge_pte_offset\n");
+		return -ENOENT;
+	}
 
 	/* create and initialize struct xpmem_partition array */
 	xpmem_my_part = kzalloc(sizeof(struct xpmem_partition) +
