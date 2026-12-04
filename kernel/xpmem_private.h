@@ -73,8 +73,8 @@
  *       minor - minor revision number (16-bits)
  */
 
-#define XPMEM_CURRENT_VERSION		0x00027014
-#define XPMEM_CURRENT_VERSION_STRING	"2.7.20"
+#define XPMEM_CURRENT_VERSION		0x00027015
+#define XPMEM_CURRENT_VERSION_STRING	"2.7.21"
 
 #define XPMEM_MODULE_NAME "xpmem"
 
