@@ -65,6 +65,47 @@
 #define task_is_stopped(task) ((task)->state == TASK_STOPPED)
 #endif
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4,13,0))
+/*
+ * xpmem_huge_pte_offset() - Walk the page table to resolve the hugepage
+ * entry at address @addr
+ *
+ * Return: Pointer to page table entry (PUD or PMD) for
+ * address @addr, or NULL if a !p*d_present() entry is encountered and the
+ * size @sz doesn't match the hugepage size at this level of the page
+ * table.
+ * 
+ * Taken from kernel 7.3
+ */
+pte_t *xpmem_huge_pte_offset(struct mm_struct *mm,
+		       unsigned long addr, unsigned long sz)
+{
+	pgd_t *pgd;
+	p4d_t *p4d;
+	pud_t *pud;
+	pmd_t *pmd;
+
+	pgd = pgd_offset(mm, addr);
+	if (!pgd_present(*pgd))
+		return NULL;
+	p4d = p4d_offset(pgd, addr);
+	if (!p4d_present(*p4d))
+		return NULL;
+
+	pud = pud_offset(p4d, addr);
+	if (sz == PUD_SIZE)
+		/* must be pud huge, non-present or none */
+		return (pte_t *)pud;
+	if (!pud_present(*pud))
+		return NULL;
+	/* must have a valid entry and size to go further */
+
+	pmd = pmd_offset(pud, addr);
+	/* must be pmd huge, non-present or none */
+	return (pte_t *)pmd;
+}
+#endif
+
 /*
  * Take the provided ptl, and make sure the pte it protects didn't go away
  * on us.  If it did, unlock and return NULL.   Otherwise, populate ptlp
@@ -117,9 +158,9 @@ xpmem_trans_hugepage_pte(struct mm_struct *mm, u64 vaddr, u64 *offset)
 		*offset = (vaddr & (page_size - 1)) & PAGE_MASK;
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(4,13,0))
-	pte = p_huge_pte_offset(mm, address, page_size);
+	pte = xpmem_huge_pte_offset(mm, address, page_size);
 #else
-	pte = p_huge_pte_offset(mm, address);
+#error "Kernel versions < 4.13 no longer supported."
 #endif
 
 	if (!pte || pte_none(*pte))
@@ -146,10 +187,10 @@ xpmem_hugetlb_pte(struct mm_struct *mm, u64 vaddr, u64 *offset, spinlock_t **ptl
 		if (offset)
 			*offset = (vaddr & (huge_page_size(hs) - 1)) & PAGE_MASK;
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4,13,0)) || defined(CONFIG_CRAY_MRT)
-		pte = p_huge_pte_offset(mm, address, huge_page_size(hs));
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4,13,0))
+		pte = xpmem_huge_pte_offset(mm, address, huge_page_size(hs));
 #else
-		pte = p_huge_pte_offset(mm, address);
+#error "Kernel versions < 4.13 no longer supported."
 #endif
 
 		if (!pte || pte_none(*pte))
