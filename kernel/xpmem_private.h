@@ -73,8 +73,8 @@
  *       minor - minor revision number (16-bits)
  */
 
-#define XPMEM_CURRENT_VERSION		0x00027014
-#define XPMEM_CURRENT_VERSION_STRING	"2.7.20"
+#define XPMEM_CURRENT_VERSION		0x00027015
+#define XPMEM_CURRENT_VERSION_STRING	"2.7.21"
 
 #define XPMEM_MODULE_NAME "xpmem"
 
@@ -310,7 +310,6 @@ extern const struct proc_ops xpmem_unpin_procfs_ops;
 /* found in xpmem_main.c */
 extern struct xpmem_partition *xpmem_my_part;
 void xpmem_teardown(struct xpmem_thread_group *tg);
-extern pte_t * (*p_huge_pte_offset) (struct mm_struct *mm, unsigned long addr, unsigned long sz);
 
 /* found in xpmem_misc.c */
 extern struct xpmem_thread_group *

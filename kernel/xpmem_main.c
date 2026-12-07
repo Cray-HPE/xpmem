@@ -31,7 +31,6 @@
 #include <linux/file.h>
 #include <linux/proc_fs.h>
 #include <linux/slab.h>
-#include <linux/kallsyms.h>
 #include "xpmem_internal.h"
 #include "xpmem_private.h"
 
@@ -412,12 +411,6 @@ static struct miscdevice xpmem_dev_handle = {
 	.fops = &xpmem_fops
 };
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 7, 0)
-typedef unsigned long (*kallsyms_lookup_name_t)(const char *name);
-#endif
-
-pte_t * (*p_huge_pte_offset) (struct mm_struct *mm, unsigned long addr, unsigned long sz);
-
 /*
  * Initialize the XPMEM driver.
  */
@@ -427,27 +420,6 @@ xpmem_init(void)
 	int i, ret;
 	struct proc_dir_entry *global_pages_entry;
 	struct proc_dir_entry *debug_printk_entry;
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 7, 0)
-	static struct kprobe kp = {
-		.symbol_name = "kallsyms_lookup_name"
-	};
-	kallsyms_lookup_name_t kallsyms_lookup_name;
-	ret = register_kprobe(&kp);
-	if (ret < 0) {
-		printk(KERN_ERR
-			"XPMEM: register_kprobe failed. ret=%d\n", ret);
-		return ret;
-	}
-	kallsyms_lookup_name = (kallsyms_lookup_name_t)kp.addr;
-	unregister_kprobe(&kp);
-#endif
-
-        p_huge_pte_offset = (void *)kallsyms_lookup_name("huge_pte_offset");
-        if (p_huge_pte_offset == NULL) {
-                printk ("unable to find huge_pte_offset\n");
-                return -ENOENT;
-        }
 
 	/* create and initialize struct xpmem_partition array */
 	xpmem_my_part = kzalloc(sizeof(struct xpmem_partition) +
