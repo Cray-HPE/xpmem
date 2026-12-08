@@ -66,6 +66,7 @@
 #endif
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(4,13,0))
+#ifdef CONFIG_X86_64
 /*
  * xpmem_huge_pte_offset() - Walk the page table to resolve the hugepage
  * entry at address @addr
@@ -104,6 +105,50 @@ pte_t *xpmem_huge_pte_offset(struct mm_struct *mm,
 	/* must be pmd huge, non-present or none */
 	return (pte_t *)pmd;
 }
+#endif /* CONFIG_X86_64 */
+#ifdef CONFIG_ARM64
+pte_t *xpmem_huge_pte_offset(struct mm_struct *mm,
+		       unsigned long addr, unsigned long sz)
+{
+	pgd_t *pgdp;
+	p4d_t *p4dp;
+	pud_t *pudp, pud;
+	pmd_t *pmdp, pmd;
+
+	pgdp = pgd_offset(mm, addr);
+	if (!pgd_present(READ_ONCE(*pgdp)))
+		return NULL;
+
+	p4dp = p4d_offset(pgdp, addr);
+	if (!p4d_present(READ_ONCE(*p4dp)))
+		return NULL;
+
+	pudp = pud_offset(p4dp, addr);
+	pud = READ_ONCE(*pudp);
+	if (sz != PUD_SIZE && pud_none(pud))
+		return NULL;
+	/* hugepage or swap? */
+	if (pud_leaf(pud) || !pud_present(pud))
+		return (pte_t *)pudp;
+	/* table; check the next level */
+
+	if (sz == CONT_PMD_SIZE)
+		addr &= CONT_PMD_MASK;
+
+	pmdp = pmd_offset(pudp, addr);
+	pmd = READ_ONCE(*pmdp);
+	if (!(sz == PMD_SIZE || sz == CONT_PMD_SIZE) &&
+	    pmd_none(pmd))
+		return NULL;
+	if (pmd_leaf(pmd) || !pmd_present(pmd))
+		return (pte_t *)pmdp;
+
+	if (sz == CONT_PTE_SIZE)
+		return pte_offset_huge(pmdp, (addr & CONT_PTE_MASK));
+
+	return NULL;
+}
+#endif /* CONFIG_ARM64 */
 #endif
 
 /*
