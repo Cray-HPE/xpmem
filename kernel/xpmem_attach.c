@@ -316,13 +316,14 @@ out_1:
 	ret = VM_FAULT_SIGBUS;
 
 	/*
-	 * remap_pfn_range() does not allow racing threads to each insert
-	 * the PFN for a given virtual address.  To account for this, we
-	 * call remap_pfn_range() with the att->mutex locked and don't
-	 * perform the redundant remap_pfn_range() when a PFN already exists.
+	 * Serialize XPMEM faults on this attachment and avoid retaining a
+	 * second pin if the faulting address already has a mapping.
 	 */
         if (pfn && pfn_valid(pfn)) {
 		int old_flags;
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+		int insert_error;
+#endif
 
 		old_pfn = xpmem_vaddr_to_PFN(vmf->vma->vm_mm, vaddr);
 		if (old_pfn) {
@@ -334,19 +335,10 @@ out_1:
 				       "%ld != %ld\n", old_pfn, pfn);
 			}
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
-			unpin_user_page(pfn_to_page(pfn));
-#elif LINUX_VERSION_CODE >= KERNEL_VERSION(4, 6, 0)
-			put_page(pfn_to_page(pfn));
-#else
-			page_cache_release(pfn_to_page(pfn));
-#endif
-			atomic_dec(&seg->tg->n_pinned);
-			atomic_inc(&xpmem_my_part->n_unpinned);
-			goto out;
+			goto unpin_pfn;
 		}
 
-		XPMEM_DEBUG("calling remap_pfn_range() vaddr=%llx, pfn=%lx",
+		XPMEM_DEBUG("inserting PFN vaddr=%llx, pfn=%lx",
 				vaddr, pfn);
 		/*
 		 * We need to hold the invalidate mutex while we try to map in
@@ -354,7 +346,7 @@ out_1:
 		 * MMU notifier zapping the page from our table before it's ever
 		 * really "seen" by xpmem. The notifier calls xpmem_unpin_pages
 		 * on an address range that we're about to map into, but sees nothing
-		 * since the page isn't mapped yet, then remap_pfn_range maps in the PFN
+		 * since the page isn't mapped yet, then the fault handler maps in the PFN
 		 * from above in the fault path, and the MMU notifier immediately zaps it.
 		 * This leads to an "eternally pinned page" which has quite a few
 		 * negative effects.
@@ -375,18 +367,45 @@ out_1:
 		 * process is holding prior to calling xpmem_invalidate_page.
 		 *
 		 * To avoid deadlock, make sure any memory allocation attempt
-		 * while inside remap_pfn_range() will not call the slow path
+		 * while inserting the PFN will not call the slow path
 		 * allocation by calling memalloc_noreclaim_save(). 
 		 */
 		old_flags = memalloc_noreclaim_save();
-		if ((remap_pfn_range(vma, vaddr, pfn, PAGE_SIZE,
-				     vma->vm_page_prot)) == 0) {
-			ret = VM_FAULT_NOPAGE;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 17, 0)
+		ret = vmf_insert_pfn(vma, vaddr, pfn);
+#else
+		insert_error = vm_insert_pfn(vma, vaddr, pfn);
+		if (insert_error == -EBUSY) {
+			old_pfn = xpmem_vaddr_to_PFN(vma->vm_mm, vaddr);
+			ret = old_pfn == pfn ? VM_FAULT_NOPAGE : VM_FAULT_SIGBUS;
+		} else if (insert_error == -ENOMEM) {
+			ret = VM_FAULT_OOM;
+		} else {
+			ret = insert_error ? VM_FAULT_SIGBUS : VM_FAULT_NOPAGE;
 		}
+#endif
 		/* restore the no reclaim flag */
 		memalloc_noreclaim_restore(old_flags);
 		mutex_unlock(&att->invalidate_mutex);
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+		if (insert_error == -EBUSY)
+			goto unpin_pfn;
+#endif
+		if (ret != VM_FAULT_NOPAGE)
+			goto unpin_pfn;
 	}
+	goto out;
+
+unpin_pfn:
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+	unpin_user_page(pfn_to_page(pfn));
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(4, 6, 0)
+	put_page(pfn_to_page(pfn));
+#else
+	page_cache_release(pfn_to_page(pfn));
+#endif
+	atomic_dec(&seg->tg->n_pinned);
+	atomic_inc(&xpmem_my_part->n_unpinned);
 out:
 	if (seg_tg_mmap_sem_locked)
 		xpmem_mmap_read_unlock(seg_tg->mm);
